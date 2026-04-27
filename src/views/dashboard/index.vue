@@ -190,6 +190,14 @@
                     开台
                   </el-button>
                   <el-button
+                    v-if="table.status === '待清洁'"
+                    type="info"
+                    size="small"
+                    disabled
+                  >
+                    待清洁，禁止开台
+                  </el-button>
+                  <el-button
                     v-if="table.status === '使用中'"
                     type="success"
                     size="small"
@@ -223,19 +231,19 @@
                   </el-button>
                   <el-button
                     v-if="table.status === '待清洁'"
+                    type="primary"
+                    size="small"
+                    @click.stop="handleScanClean(table)"
+                  >
+                    扫码清洁
+                  </el-button>
+                  <el-button
+                    v-if="table.status === '待清洁'"
                     type="danger"
                     size="small"
                     @click.stop="handleCleanTable(table)"
                   >
-                    保洁确认
-                  </el-button>
-                  <el-button
-                    v-if="table.status === '待清洁'"
-                    type="warning"
-                    size="small"
-                    @click.stop="handleStartClean(table)"
-                  >
-                    开始清洁
+                    快速保洁
                   </el-button>
                 </el-space>
               </div>
@@ -619,6 +627,36 @@
         </el-button>
       </template>
     </el-dialog>
+    
+    <el-dialog
+      v-model="scanCleanDialogVisible"
+      title="扫码清洁"
+      width="400px"
+      :close-on-click-modal="false"
+    >
+      <el-form label-width="100px">
+        <el-form-item label="桌台号">
+          <el-input :value="currentTable?.name" disabled />
+        </el-form-item>
+        <el-form-item label="桌台类型">
+          <el-input :value="currentTable?.type" disabled />
+        </el-form-item>
+        <el-form-item label="二维码">
+          <el-input
+            v-model="scanCleanForm.qrCode"
+            placeholder="请输入或扫描桌台二维码"
+            clearable
+          />
+          <div class="form-tip">示例：A01, A02, TABLE-A01</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="scanCleanDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitScanClean">
+          确认清洁完成
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -637,6 +675,7 @@ import {
 import { getGoodsList, getGoodsCategoryList, createOrder } from '@/api/goods'
 import { getMemberList } from '@/api/member'
 import { useNotification } from '@/composables/useNotification'
+import { getReminderList, markReminderRead } from '@/api/reminder'
 
 const tables = ref([])
 const statusCount = ref({})
@@ -648,6 +687,7 @@ const closeTableDialogVisible = ref(false)
 const extendTableDialogVisible = ref(false)
 const changeTableDialogVisible = ref(false)
 const orderDialogVisible = ref(false)
+const scanCleanDialogVisible = ref(false)
 
 const openTableFormRef = ref(null)
 const changeTableFormRef = ref(null)
@@ -704,6 +744,13 @@ const orderForm = reactive({
   memberDiscount: 1,
   remark: ''
 })
+
+const scanCleanForm = reactive({
+  qrCode: ''
+})
+
+let apiReminderInterval = null
+const processedReminderIds = ref([])
 
 const { reminderList, checkNotificationPermission, startCheckInterval, stopCheckInterval, removeReminder } = useNotification()
 
@@ -985,6 +1032,90 @@ const handleStartClean = (table) => {
   }).catch(() => {})
 }
 
+const handleScanClean = (table) => {
+  currentTable.value = table
+  scanCleanForm.qrCode = table.name
+  scanCleanDialogVisible.value = true
+}
+
+const submitScanClean = async () => {
+  if (!scanCleanForm.qrCode || scanCleanForm.qrCode.trim() === '') {
+    ElMessage.warning('请输入桌台二维码')
+    return
+  }
+  
+  const qrCode = scanCleanForm.qrCode.trim().toUpperCase()
+  const tableName = currentTable.value?.name?.toUpperCase() || ''
+  
+  if (qrCode !== tableName && !qrCode.includes(tableName.replace('A', ''))) {
+    ElMessage.warning(`二维码不匹配，请确认是桌台 ${currentTable.value?.name} 的二维码`)
+    return
+  }
+  
+  submitting.value = true
+  try {
+    await confirmCleanTable(currentTable.value.id)
+    ElMessage.success(`桌台 ${currentTable.value.name} 清洁完成，已恢复空闲状态`)
+    scanCleanDialogVisible.value = false
+    scanCleanForm.qrCode = ''
+    refreshTables()
+  } catch (error) {
+    console.error('保洁确认失败:', error)
+  } finally {
+    submitting.value = false
+  }
+}
+
+const showBrowserNotification = (title, body) => {
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification(title, {
+      body,
+      icon: '/favicon.ico'
+    })
+  }
+}
+
+const fetchApiReminders = async () => {
+  try {
+    const res = await getReminderList({ status: 'unread' })
+    const unreadReminders = res.data?.list || []
+    
+    unreadReminders.forEach(reminder => {
+      if (!processedReminderIds.value.includes(reminder.id)) {
+        processedReminderIds.value.push(reminder.id)
+        
+        showBrowserNotification(reminder.title, reminder.message)
+        
+        ElNotification({
+          title: reminder.title,
+          message: reminder.message,
+          type: 'warning',
+          duration: 10000
+        })
+        
+        markReminderRead(reminder.id).catch(() => {})
+      }
+    })
+  } catch (error) {
+    console.error('获取提醒列表失败:', error)
+  }
+}
+
+const startApiReminderInterval = () => {
+  fetchApiReminders()
+  
+  apiReminderInterval = setInterval(() => {
+    fetchApiReminders()
+  }, 30000)
+}
+
+const stopApiReminderInterval = () => {
+  if (apiReminderInterval) {
+    clearInterval(apiReminderInterval)
+    apiReminderInterval = null
+  }
+}
+
 const handleChangeTable = (table) => {
   currentTable.value = table
   changeTableForm.toTableId = null
@@ -1167,6 +1298,7 @@ const settleOrder = async () => {
 onMounted(() => {
   checkNotificationPermission()
   startCheckInterval()
+  startApiReminderInterval()
   refreshTables()
   fetchGoodsList()
   fetchGoodsCategories()
@@ -1175,6 +1307,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopCheckInterval()
+  stopApiReminderInterval()
 })
 </script>
 
@@ -1185,7 +1318,7 @@ onUnmounted(() => {
   }
   
   .status-card {
-    /deep/ .el-card__body {
+    :deep(.el-card__body) {
       padding: 20px;
     }
   }
@@ -1277,7 +1410,7 @@ onUnmounted(() => {
   
   .table-grid {
     .el-card {
-      /deep/ .el-card__body {
+      :deep(.el-card__body) {
         padding: 20px;
       }
     }
@@ -1405,7 +1538,7 @@ onUnmounted(() => {
       .goods-card {
         width: 130px;
         
-        /deep/ .el-card__body {
+        :deep(.el-card__body) {
           padding: 12px;
         }
         
@@ -1482,6 +1615,12 @@ onUnmounted(() => {
         }
       }
     }
+  }
+  
+  .form-tip {
+    font-size: 12px;
+    color: #909399;
+    margin-top: 5px;
   }
 }
 </style>

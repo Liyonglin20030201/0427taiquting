@@ -267,7 +267,7 @@ const handleCommand = async (command) => {
 }
 
 .el-breadcrumb {
-  /deep/ .el-breadcrumb__inner {
+  :deep(.el-breadcrumb__inner) {
     color: #606266;
     
     &.is-link {
