@@ -153,7 +153,7 @@
                 </div>
               </div>
               <div class="table-footer">
-                <el-space>
+                <el-space wrap>
                   <el-button
                     v-if="table.status === '空闲'"
                     type="primary"
@@ -177,6 +177,14 @@
                     @click.stop="handleChangeTable(table)"
                   >
                     换台
+                  </el-button>
+                  <el-button
+                    v-if="table.status === '使用中'"
+                    type="primary"
+                    size="small"
+                    @click.stop="handleOrder(table)"
+                  >
+                    点单
                   </el-button>
                 </el-space>
               </div>
@@ -302,13 +310,176 @@
         </el-button>
       </template>
     </el-dialog>
+    
+    <el-dialog
+      v-model="orderDialogVisible"
+      title="点单结算"
+      width="900px"
+      :close-on-click-modal="false"
+    >
+      <div class="order-dialog-content">
+        <div class="order-header">
+          <el-descriptions :column="4" border size="small">
+            <el-descriptions-item label="桌台号">{{ currentTable?.name }}</el-descriptions-item>
+            <el-descriptions-item label="桌台类型">{{ currentTable?.type }}</el-descriptions-item>
+            <el-descriptions-item label="开台时间">{{ currentTable?.startTime || '--' }}</el-descriptions-item>
+            <el-descriptions-item label="商品总金额">
+              <span class="order-total">¥{{ orderTotal }}</span>
+            </el-descriptions-item>
+          </el-descriptions>
+        </div>
+        
+        <el-divider content-position="left">商品列表</el-divider>
+        
+        <div class="goods-section">
+          <div class="goods-categories">
+            <el-radio-group v-model="selectedCategoryId" size="small">
+              <el-radio-button :value="null">全部</el-radio-button>
+              <el-radio-button
+                v-for="cat in goodsCategories"
+                :key="cat.id"
+                :value="cat.id"
+              >
+                {{ cat.name }}
+              </el-radio-button>
+            </el-radio-group>
+          </div>
+          
+          <div class="goods-list">
+            <el-card
+              v-for="goods in filteredGoodsList"
+              :key="goods.id"
+              class="goods-card"
+              shadow="hover"
+            >
+              <div class="goods-card-content">
+                <div class="goods-name">{{ goods.name }}</div>
+                <div class="goods-price">¥{{ goods.salePrice }}</div>
+                <div class="goods-stock" :class="goods.stock <= 20 ? 'low-stock' : ''">
+                  库存: {{ goods.stock }}
+                </div>
+              </div>
+              <div class="goods-card-footer">
+                <el-input-number
+                  v-model="goods.tempQuantity"
+                  :min="0"
+                  :max="goods.stock"
+                  :disabled="goods.stock === 0"
+                  size="small"
+                  controls-position="right"
+                  @change="updateCart(goods)"
+                />
+              </div>
+            </el-card>
+          </div>
+        </div>
+        
+        <el-divider content-position="left">当前账单</el-divider>
+        
+        <div class="cart-section">
+          <el-table :data="cartItems" stripe size="small" v-if="cartItems.length > 0">
+            <el-table-column prop="goodsName" label="商品名称" width="200" />
+            <el-table-column prop="salePrice" label="单价" width="100">
+              <template #default="{ row }">¥{{ row.salePrice }}</template>
+            </el-table-column>
+            <el-table-column prop="quantity" label="数量" width="120">
+              <template #default="{ row }">
+                <el-input-number
+                  v-model="row.quantity"
+                  :min="1"
+                  :max="row.maxStock"
+                  size="small"
+                  controls-position="right"
+                  @change="updateCartItemQuantity(row)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column prop="amount" label="小计" width="120">
+              <template #default="{ row }">
+                <span class="amount-text">¥{{ row.salePrice * row.quantity }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="80">
+              <template #default="{ row }">
+                <el-button type="danger" size="small" link @click="removeFromCart(row)">
+                  删除
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          
+          <el-empty v-else description="购物车为空，请选择商品" :image-size="80" />
+        </div>
+        
+        <el-divider />
+        
+        <div class="order-summary">
+          <div class="summary-left">
+            <el-form :inline="true">
+              <el-form-item label="会员折扣">
+                <el-select
+                  v-model="orderForm.memberDiscount"
+                  placeholder="选择会员折扣"
+                  clearable
+                  style="width: 150px"
+                >
+                  <el-option :value="1" label="不打折" />
+                  <el-option :value="0.95" label="9.5折" />
+                  <el-option :value="0.9" label="9折" />
+                  <el-option :value="0.85" label="8.5折" />
+                  <el-option :value="0.8" label="8折" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="备注">
+                <el-input
+                  v-model="orderForm.remark"
+                  placeholder="备注"
+                  style="width: 200px"
+                />
+              </el-form-item>
+            </el-form>
+          </div>
+          <div class="summary-right">
+            <span class="summary-label">商品金额:</span>
+            <span class="summary-value">¥{{ orderTotal }}</span>
+            <span class="summary-label" style="margin-left: 20px">折扣金额:</span>
+            <span class="summary-value discount">
+              -¥{{ discountAmount }}
+            </span>
+            <span class="summary-label" style="margin-left: 20px; font-size: 16px">应付:</span>
+            <span class="summary-value payable">¥{{ payableAmount }}</span>
+          </div>
+        </div>
+      </div>
+      
+      <template #footer>
+        <el-button @click="orderDialogVisible = false">取消</el-button>
+        <el-button
+          type="warning"
+          :loading="submitting"
+          :disabled="cartItems.length === 0"
+          @click="saveOrder"
+        >
+          保存账单
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="submitting"
+          :disabled="cartItems.length === 0"
+          @click="settleOrder"
+        >
+          立即结算
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getTableStatus, openTable, closeTable, changeTable } from '@/api/table'
+import { getGoodsList, getGoodsCategoryList, createOrder } from '@/api/goods'
 
 const tables = ref([])
 const statusCount = ref({})
@@ -318,6 +489,7 @@ const submitting = ref(false)
 const openTableDialogVisible = ref(false)
 const closeTableDialogVisible = ref(false)
 const changeTableDialogVisible = ref(false)
+const orderDialogVisible = ref(false)
 
 const openTableFormRef = ref(null)
 const changeTableFormRef = ref(null)
@@ -352,6 +524,16 @@ const closeTableInfo = reactive({
   amount: 0
 })
 
+const goodsList = ref([])
+const goodsCategories = ref([])
+const selectedCategoryId = ref(null)
+const cartItems = ref([])
+
+const orderForm = reactive({
+  memberDiscount: 1,
+  remark: ''
+})
+
 const filteredTables = computed(() => {
   let result = tables.value
   
@@ -368,6 +550,26 @@ const filteredTables = computed(() => {
 
 const freeTables = computed(() => {
   return tables.value.filter(t => t.status === '空闲' && t.id !== currentTable.value?.id)
+})
+
+const filteredGoodsList = computed(() => {
+  if (!selectedCategoryId.value) {
+    return goodsList.value
+  }
+  return goodsList.value.filter(g => g.categoryId === selectedCategoryId.value)
+})
+
+const orderTotal = computed(() => {
+  return cartItems.value.reduce((sum, item) => sum + item.salePrice * item.quantity, 0)
+})
+
+const discountAmount = computed(() => {
+  const discount = orderForm.memberDiscount || 1
+  return Math.round(orderTotal.value * (1 - discount) * 100) / 100
+})
+
+const payableAmount = computed(() => {
+  return orderTotal.value - discountAmount.value
 })
 
 const getStatusClass = (status) => {
@@ -505,8 +707,160 @@ const submitChangeTable = async () => {
   })
 }
 
+const fetchGoodsList = async () => {
+  try {
+    const res = await getGoodsList({ page: 1, pageSize: 100 })
+    goodsList.value = res.data.list.map(g => ({
+      ...g,
+      tempQuantity: 0
+    }))
+  } catch (error) {
+    console.error('获取商品列表失败:', error)
+  }
+}
+
+const fetchGoodsCategories = async () => {
+  try {
+    const res = await getGoodsCategoryList()
+    goodsCategories.value = res.data
+  } catch (error) {
+    console.error('获取商品分类失败:', error)
+  }
+}
+
+const handleOrder = (table) => {
+  currentTable.value = table
+  cartItems.value = []
+  orderForm.memberDiscount = 1
+  orderForm.remark = ''
+  selectedCategoryId.value = null
+  
+  goodsList.value.forEach(g => {
+    g.tempQuantity = 0
+  })
+  
+  orderDialogVisible.value = true
+}
+
+const updateCart = (goods) => {
+  const quantity = goods.tempQuantity || 0
+  
+  if (quantity === 0) {
+    const index = cartItems.value.findIndex(item => item.goodsId === goods.id)
+    if (index !== -1) {
+      cartItems.value.splice(index, 1)
+    }
+  } else {
+    const existingItem = cartItems.value.find(item => item.goodsId === goods.id)
+    if (existingItem) {
+      existingItem.quantity = quantity
+    } else {
+      cartItems.value.push({
+        goodsId: goods.id,
+        goodsNo: goods.goodsNo,
+        goodsName: goods.name,
+        unit: goods.unit,
+        salePrice: goods.salePrice,
+        quantity: quantity,
+        maxStock: goods.stock
+      })
+    }
+  }
+}
+
+const updateCartItemQuantity = (item) => {
+  const goods = goodsList.value.find(g => g.id === item.goodsId)
+  if (goods) {
+    goods.tempQuantity = item.quantity
+  }
+}
+
+const removeFromCart = (item) => {
+  const index = cartItems.value.findIndex(i => i.goodsId === item.goodsId)
+  if (index !== -1) {
+    cartItems.value.splice(index, 1)
+    const goods = goodsList.value.find(g => g.id === item.goodsId)
+    if (goods) {
+      goods.tempQuantity = 0
+    }
+  }
+}
+
+const saveOrder = async () => {
+  if (cartItems.value.length === 0) {
+    ElMessage.warning('请选择商品')
+    return
+  }
+  
+  submitting.value = true
+  try {
+    const orderData = {
+      tableId: currentTable.value.id,
+      tableName: currentTable.value.name,
+      items: cartItems.value.map(item => ({
+        ...item,
+        amount: item.salePrice * item.quantity
+      })),
+      totalAmount: orderTotal.value,
+      discountAmount: discountAmount.value,
+      payAmount: payableAmount.value,
+      remark: orderForm.remark
+    }
+    
+    await createOrder(orderData)
+    ElMessage.success('账单已保存')
+    orderDialogVisible.value = false
+  } catch (error) {
+    console.error('保存账单失败:', error)
+  } finally {
+    submitting.value = false
+  }
+}
+
+const settleOrder = async () => {
+  if (cartItems.value.length === 0) {
+    ElMessage.warning('请选择商品')
+    return
+  }
+  
+  try {
+    await ElMessageBox.confirm(`确认结算？应付金额：¥${payableAmount.value}`, '确认', {
+      confirmButtonText: '确认',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+    
+    submitting.value = true
+    const orderData = {
+      tableId: currentTable.value.id,
+      tableName: currentTable.value.name,
+      items: cartItems.value.map(item => ({
+        ...item,
+        amount: item.salePrice * item.quantity
+      })),
+      totalAmount: orderTotal.value,
+      discountAmount: discountAmount.value,
+      payAmount: payableAmount.value,
+      payMethod: '微信支付',
+      remark: orderForm.remark
+    }
+    
+    await createOrder(orderData)
+    ElMessage.success('结算成功')
+    orderDialogVisible.value = false
+  } catch (error) {
+    if (error !== 'cancel') {
+      console.error('结算失败:', error)
+    }
+  } finally {
+    submitting.value = false
+  }
+}
+
 onMounted(() => {
   refreshTables()
+  fetchGoodsList()
+  fetchGoodsCategories()
 })
 </script>
 
@@ -663,6 +1017,113 @@ onMounted(() => {
     
     .table-footer {
       text-align: center;
+    }
+  }
+  
+  .order-dialog-content {
+    .order-header {
+      margin-bottom: 20px;
+      
+      .order-total {
+        font-size: 18px;
+        font-weight: bold;
+        color: #f56c6c;
+      }
+    }
+    
+    .goods-section {
+      .goods-categories {
+        margin-bottom: 15px;
+      }
+      
+      .goods-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 15px;
+        max-height: 200px;
+        overflow-y: auto;
+      }
+      
+      .goods-card {
+        width: 130px;
+        
+        /deep/ .el-card__body {
+          padding: 12px;
+        }
+        
+        .goods-card-content {
+          margin-bottom: 10px;
+          
+          .goods-name {
+            font-size: 14px;
+            font-weight: bold;
+            color: #303133;
+            margin-bottom: 5px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          
+          .goods-price {
+            font-size: 16px;
+            font-weight: bold;
+            color: #f56c6c;
+            margin-bottom: 3px;
+          }
+          
+          .goods-stock {
+            font-size: 12px;
+            color: #909399;
+            
+            &.low-stock {
+              color: #e6a23c;
+            }
+          }
+        }
+        
+        .goods-card-footer {
+          text-align: center;
+        }
+      }
+    }
+    
+    .cart-section {
+      margin-bottom: 15px;
+      max-height: 180px;
+      overflow-y: auto;
+      
+      .amount-text {
+        font-weight: bold;
+        color: #f56c6c;
+      }
+    }
+    
+    .order-summary {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 10px;
+      
+      .summary-label {
+        font-size: 14px;
+        color: #606266;
+      }
+      
+      .summary-value {
+        font-size: 16px;
+        font-weight: bold;
+        color: #303133;
+        
+        &.discount {
+          color: #67c23a;
+        }
+        
+        &.payable {
+          font-size: 20px;
+          color: #f56c6c;
+        }
+      }
     }
   }
 }

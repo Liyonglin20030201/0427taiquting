@@ -120,6 +120,10 @@
                   搜索
                 </el-button>
                 <el-button @click="resetAppointmentSearch">重置</el-button>
+                <el-button type="success" @click="handleAddAppointment">
+                  <el-icon><Plus /></el-icon>
+                  陪练预约
+                </el-button>
               </el-form-item>
             </el-form>
           </div>
@@ -396,11 +400,125 @@
         </el-button>
       </template>
     </el-dialog>
+    
+    <el-dialog
+      v-model="appointmentDialogVisible"
+      title="陪练预约"
+      width="500px"
+      :close-on-click-modal="false"
+    >
+      <el-form
+        ref="appointmentFormRef"
+        :model="appointmentForm"
+        :rules="appointmentRules"
+        label-width="100px"
+      >
+        <el-form-item label="选择教练" prop="coachId">
+          <el-select
+            v-model="appointmentForm.coachId"
+            placeholder="请选择教练"
+            style="width: 100%"
+            @change="onCoachChange"
+          >
+            <el-option
+              v-for="coach in availableCoaches"
+              :key="coach.id"
+              :label="coach.name + ' (' + coach.level + ') - ¥' + coach.pricePerHour + '/小时'"
+              :value="coach.id"
+            />
+          </el-select>
+        </el-form-item>
+        
+        <el-form-item label="选择会员" prop="memberId">
+          <el-select
+            v-model="appointmentForm.memberId"
+            filterable
+            placeholder="搜索会员姓名或手机号"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="member in memberList"
+              :key="member.id"
+              :label="member.name + ' (' + member.phone + ')'"
+              :value="member.id"
+            />
+          </el-select>
+        </el-form-item>
+        
+        <el-form-item label="预约日期" prop="date">
+          <el-date-picker
+            v-model="appointmentForm.date"
+            type="date"
+            placeholder="选择日期"
+            value-format="YYYY-MM-DD"
+            style="width: 100%"
+            :disabled-date="disabledDate"
+          />
+        </el-form-item>
+        
+        <el-form-item label="选择时段" prop="scheduleId">
+          <el-select
+            v-model="appointmentForm.scheduleId"
+            placeholder="请先选择教练和日期"
+            style="width: 100%"
+            :disabled="!appointmentForm.coachId || !appointmentForm.date"
+          >
+            <el-option
+              v-for="schedule in availableSchedules"
+              :key="schedule.id"
+              :label="schedule.startTime + ' - ' + schedule.endTime + ' (' + schedule.hours + '小时)'"
+              :value="schedule.id"
+            />
+          </el-select>
+        </el-form-item>
+        
+        <el-form-item label="联系电话" prop="memberPhone">
+          <el-input
+            v-model="appointmentForm.memberPhone"
+            placeholder="请输入联系电话"
+          />
+        </el-form-item>
+        
+        <el-form-item label="备注">
+          <el-input
+            v-model="appointmentForm.remark"
+            type="textarea"
+            :rows="2"
+            placeholder="请输入备注"
+          />
+        </el-form-item>
+        
+        <el-form-item v-if="selectedSchedule">
+          <el-alert
+            title="预约费用：¥{{ selectedSchedule.hours * selectedCoach.pricePerHour }} 元"
+            type="info"
+            :closable="false"
+            show-icon
+          />
+        </el-form-item>
+        
+        <el-form-item v-if="conflictMessage">
+          <el-alert
+            :title="conflictMessage"
+            type="error"
+            :closable="false"
+            show-icon
+          />
+        </el-form-item>
+      </el-form>
+      
+      <template #footer>
+        <el-button @click="appointmentDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="conflictMessage || !appointmentForm.scheduleId" @click="submitAppointment">
+          确认预约
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, watch } from 'vue'
+import { ref, reactive, onMounted, watch, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getCoachList,
@@ -411,8 +529,10 @@ import {
   createCoachSchedule,
   deleteCoachSchedule,
   getAppointmentList,
+  createAppointment,
   cancelAppointment
 } from '@/api/coach'
+import { getMemberList } from '@/api/member'
 
 const loading = ref(false)
 const submitting = ref(false)
@@ -424,9 +544,11 @@ const activeTab = ref('list')
 const dialogVisible = ref(false)
 const scheduleDialogVisible = ref(false)
 const addScheduleDialogVisible = ref(false)
+const appointmentDialogVisible = ref(false)
 
 const formRef = ref(null)
 const scheduleFormRef = ref(null)
+const appointmentFormRef = ref(null)
 
 const isView = ref(false)
 const dialogTitle = ref('新增教练')
@@ -456,9 +578,12 @@ const appointmentPagination = reactive({
 })
 
 const coachList = ref([])
+const memberList = ref([])
 const appointmentList = ref([])
 const scheduleList = ref([])
 const scheduleDate = ref([])
+const availableSchedules = ref([])
+const conflictMessage = ref('')
 
 const form = reactive({
   id: null,
@@ -494,6 +619,43 @@ const scheduleRules = {
   startTime: [{ required: true, message: '请选择开始时间', trigger: 'change' }],
   endTime: [{ required: true, message: '请选择结束时间', trigger: 'change' }]
 }
+
+const appointmentForm = reactive({
+  coachId: null,
+  memberId: null,
+  memberName: '',
+  memberPhone: '',
+  date: '',
+  scheduleId: null,
+  startTime: '',
+  endTime: '',
+  hours: 0,
+  price: 0,
+  remark: ''
+})
+
+const appointmentRules = {
+  coachId: [{ required: true, message: '请选择教练', trigger: 'change' }],
+  memberId: [{ required: true, message: '请选择会员', trigger: 'change' }],
+  date: [{ required: true, message: '请选择日期', trigger: 'change' }],
+  scheduleId: [{ required: true, message: '请选择时段', trigger: 'change' }]
+}
+
+const availableCoaches = computed(() => {
+  return coachList.value.filter(c => c.status === '在职')
+})
+
+const selectedCoach = computed(() => {
+  return coachList.value.find(c => c.id === appointmentForm.coachId) || {}
+})
+
+const selectedMember = computed(() => {
+  return memberList.value.find(m => m.id === appointmentForm.memberId) || {}
+})
+
+const selectedSchedule = computed(() => {
+  return availableSchedules.value.find(s => s.id === appointmentForm.scheduleId) || null
+})
 
 const startTimeOptions = reactive({
   start: '08:00',
@@ -772,14 +934,183 @@ const submitSchedule = async () => {
   })
 }
 
+const fetchMemberList = async () => {
+  try {
+    const res = await getMemberList({ page: 1, pageSize: 100 })
+    memberList.value = res.data.list
+  } catch (error) {
+    console.error('获取会员列表失败:', error)
+  }
+}
+
+const resetAppointmentForm = () => {
+  appointmentForm.coachId = null
+  appointmentForm.memberId = null
+  appointmentForm.memberName = ''
+  appointmentForm.memberPhone = ''
+  appointmentForm.date = ''
+  appointmentForm.scheduleId = null
+  appointmentForm.startTime = ''
+  appointmentForm.endTime = ''
+  appointmentForm.hours = 0
+  appointmentForm.price = 0
+  appointmentForm.remark = ''
+  availableSchedules.value = []
+  conflictMessage.value = ''
+}
+
+const handleAddAppointment = () => {
+  resetAppointmentForm()
+  appointmentDialogVisible.value = true
+}
+
+const onCoachChange = () => {
+  appointmentForm.scheduleId = null
+  appointmentForm.date = ''
+  availableSchedules.value = []
+  conflictMessage.value = ''
+}
+
+const fetchAvailableSchedules = async () => {
+  if (!appointmentForm.coachId || !appointmentForm.date) {
+    availableSchedules.value = []
+    return
+  }
+  
+  try {
+    const res = await getCoachScheduleList({
+      coachId: appointmentForm.coachId,
+      date: appointmentForm.date,
+      page: 1,
+      pageSize: 100
+    })
+    availableSchedules.value = res.data.list.filter(s => s.status === '空闲')
+  } catch (error) {
+    console.error('获取可用排班失败:', error)
+    availableSchedules.value = []
+  }
+}
+
+const checkScheduleConflict = async () => {
+  if (!appointmentForm.coachId || !appointmentForm.date || !appointmentForm.scheduleId) {
+    conflictMessage.value = ''
+    return
+  }
+  
+  const schedule = availableSchedules.value.find(s => s.id === appointmentForm.scheduleId)
+  if (!schedule) {
+    conflictMessage.value = ''
+    return
+  }
+  
+  try {
+    const res = await getAppointmentList({
+      coachId: appointmentForm.coachId,
+      date: appointmentForm.date,
+      page: 1,
+      pageSize: 100
+    })
+    
+    const appointments = res.data.list.filter(a => 
+      ['待确认', '已确认'].includes(a.status)
+    )
+    
+    const conflict = appointments.some(a => {
+      return a.coachId === appointmentForm.coachId &&
+        a.date === appointmentForm.date &&
+        !(a.endTime <= schedule.startTime || a.startTime >= schedule.endTime)
+    })
+    
+    if (conflict) {
+      conflictMessage.value = '该时段已有其他预约，请选择其他时段'
+    } else {
+      conflictMessage.value = ''
+    }
+  } catch (error) {
+    console.error('检查冲突失败:', error)
+    conflictMessage.value = ''
+  }
+}
+
+const submitAppointment = async () => {
+  if (!appointmentFormRef.value) return
+  
+  await appointmentFormRef.value.validate(async (valid) => {
+    if (valid) {
+      const member = selectedMember.value
+      const coach = selectedCoach.value
+      const schedule = selectedSchedule.value
+      
+      if (!member || !coach || !schedule) {
+        ElMessage.error('请完善预约信息')
+        return
+      }
+      
+      submitting.value = true
+      try {
+        const submitData = {
+          coachId: coach.id,
+          coachName: coach.name,
+          memberId: member.id,
+          memberName: member.name,
+          memberPhone: appointmentForm.memberPhone || member.phone,
+          date: appointmentForm.date,
+          scheduleId: schedule.id,
+          startTime: schedule.startTime,
+          endTime: schedule.endTime,
+          hours: schedule.hours,
+          price: schedule.hours * coach.pricePerHour,
+          remark: appointmentForm.remark
+        }
+        
+        await createAppointment(submitData)
+        ElMessage.success('预约成功')
+        appointmentDialogVisible.value = false
+        fetchAppointmentList()
+      } catch (error) {
+        console.error('预约失败:', error)
+      } finally {
+        submitting.value = false
+      }
+    }
+  })
+}
+
+watch(() => appointmentForm.memberId, (val) => {
+  if (val) {
+    const member = memberList.value.find(m => m.id === val)
+    if (member) {
+      appointmentForm.memberName = member.name
+      if (!appointmentForm.memberPhone) {
+        appointmentForm.memberPhone = member.phone
+      }
+    }
+  } else {
+    appointmentForm.memberName = ''
+  }
+})
+
+watch(() => appointmentForm.date, () => {
+  appointmentForm.scheduleId = null
+  availableSchedules.value = []
+  conflictMessage.value = ''
+  fetchAvailableSchedules()
+})
+
+watch(() => appointmentForm.scheduleId, () => {
+  checkScheduleConflict()
+})
+
 watch(activeTab, (newVal) => {
   if (newVal === 'appointment') {
     fetchAppointmentList()
+    fetchMemberList()
   }
 })
 
 onMounted(() => {
   fetchCoachList()
+  fetchMemberList()
 })
 </script>
 
