@@ -339,13 +339,15 @@ import {
   createTablePrice,
   updateTablePrice,
   deleteTablePrice,
-  getUserList,
-  createUser,
-  updateUser,
-  deleteUser,
   getSystemInfo,
   backupDatabase
 } from '@/api/setting'
+import {
+  getUserList,
+  createUser,
+  updateUser,
+  deleteUser
+} from '@/api/user'
 
 const activeTab = ref('basic')
 const saving = ref(false)

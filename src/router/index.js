@@ -60,6 +60,12 @@ const routes = [
         name: 'Log',
         component: () => import('@/views/log/index.vue'),
         meta: { title: '日志记录', icon: 'Document' }
+      },
+      {
+        path: 'commission',
+        name: 'Commission',
+        component: () => import('@/views/commission/index.vue'),
+        meta: { title: '提成统计', icon: 'Coin' }
       }
     ]
   }

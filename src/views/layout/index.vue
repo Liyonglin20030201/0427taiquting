@@ -46,6 +46,11 @@
             <template #title>财务管理</template>
           </el-menu-item>
           
+          <el-menu-item index="/commission">
+            <el-icon><Coin /></el-icon>
+            <template #title>提成统计</template>
+          </el-menu-item>
+          
           <el-sub-menu index="system">
             <template #title>
               <el-icon><Setting /></el-icon>

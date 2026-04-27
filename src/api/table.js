@@ -61,3 +61,33 @@ export function changeTable(data) {
     data
   })
 }
+
+export function extendTable(data) {
+  return request({
+    url: '/table/extend',
+    method: 'post',
+    data
+  })
+}
+
+export function cleanTable(data) {
+  return request({
+    url: '/table/clean',
+    method: 'post',
+    data
+  })
+}
+
+export function confirmCleanTable(tableId) {
+  return request({
+    url: `/table/clean/confirm/${tableId}`,
+    method: 'post'
+  })
+}
+
+export function getTableDetail(tableId) {
+  return request({
+    url: `/table/${tableId}`,
+    method: 'get'
+  })
+}

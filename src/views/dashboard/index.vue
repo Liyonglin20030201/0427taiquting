@@ -47,12 +47,12 @@
         <el-col :span="4">
           <el-card class="status-card">
             <div class="card-content">
-              <div class="card-icon maintain">
-                <el-icon><Tools /></el-icon>
+              <div class="card-icon pending-clean">
+                <el-icon><Warning /></el-icon>
               </div>
               <div class="card-info">
-                <div class="card-value">{{ statusCount['维护'] || 0 }}</div>
-                <div class="card-label">维护中</div>
+                <div class="card-value">{{ statusCount['待清洁'] || 0 }}</div>
+                <div class="card-label">待清洁</div>
               </div>
             </div>
           </el-card>
@@ -88,6 +88,22 @@
       </el-row>
     </div>
     
+    <el-alert
+      v-if="reminderList.length > 0"
+      type="warning"
+      :closable="false"
+      show-icon
+      style="margin-bottom: 20px"
+    >
+      <template #title>
+        <span>您有 {{ reminderList.length }} 条待处理提醒</span>
+      </template>
+      <span v-for="reminder in reminderList.slice(0, 3)" :key="reminder.id" class="reminder-item">
+        {{ reminder.title }} - {{ reminder.message }}
+        <el-button type="primary" size="small" link @click="handleDismissReminder(reminder)">忽略</el-button>
+      </span>
+    </el-alert>
+    
     <div class="filter-bar">
       <el-card>
         <el-form :inline="true" :model="filterForm">
@@ -103,8 +119,9 @@
               <el-option label="空闲" value="空闲" />
               <el-option label="使用中" value="使用中" />
               <el-option label="预订" value="预订" />
-              <el-option label="维护" value="维护" />
+              <el-option label="待清洁" value="待清洁" />
               <el-option label="清洁" value="清洁" />
+              <el-option label="维护" value="维护" />
             </el-select>
           </el-form-item>
           <el-form-item>
@@ -149,7 +166,17 @@
                 </div>
                 <div class="table-price">
                   <el-icon><Money /></el-icon>
-                  ¥{{ table.pricePerHour }}/小时
+                  <span v-if="table.customerType === '会员'" class="price-member">
+                    会员价 ¥{{ table.memberPricePerHour || table.pricePerHour }}/小时
+                  </span>
+                  <span v-else class="price-normal">
+                    ¥{{ table.pricePerHour }}/小时
+                  </span>
+                </div>
+                <div v-if="table.customerType" class="customer-type">
+                  <el-tag :type="table.customerType === '会员' ? 'success' : 'info'" size="small">
+                    {{ table.customerType }}
+                  </el-tag>
                 </div>
               </div>
               <div class="table-footer">
@@ -174,6 +201,14 @@
                     v-if="table.status === '使用中'"
                     type="warning"
                     size="small"
+                    @click.stop="handleExtendTable(table)"
+                  >
+                    续钟
+                  </el-button>
+                  <el-button
+                    v-if="table.status === '使用中'"
+                    type="info"
+                    size="small"
                     @click.stop="handleChangeTable(table)"
                   >
                     换台
@@ -185,6 +220,22 @@
                     @click.stop="handleOrder(table)"
                   >
                     点单
+                  </el-button>
+                  <el-button
+                    v-if="table.status === '待清洁'"
+                    type="danger"
+                    size="small"
+                    @click.stop="handleCleanTable(table)"
+                  >
+                    保洁确认
+                  </el-button>
+                  <el-button
+                    v-if="table.status === '待清洁'"
+                    type="warning"
+                    size="small"
+                    @click.stop="handleStartClean(table)"
+                  >
+                    开始清洁
                   </el-button>
                 </el-space>
               </div>
@@ -206,7 +257,7 @@
         ref="openTableFormRef"
         :model="openTableForm"
         :rules="openTableRules"
-        label-width="80px"
+        label-width="100px"
       >
         <el-form-item label="桌台号">
           <el-input :value="currentTable?.name" disabled />
@@ -214,8 +265,54 @@
         <el-form-item label="桌台类型">
           <el-input :value="currentTable?.type" disabled />
         </el-form-item>
-        <el-form-item label="会员卡号">
-          <el-input v-model="openTableForm.memberNo" placeholder="可选，输入会员卡号" />
+        <el-form-item label="散客价">
+          <el-input :value="'¥' + (currentTable?.pricePerHour || 0) + '/小时'" disabled />
+        </el-form-item>
+        <el-form-item label="会员价">
+          <el-input :value="'¥' + (currentTable?.memberPricePerHour || 0) + '/小时'" disabled />
+        </el-form-item>
+        <el-form-item label="客户类型" prop="customerType">
+          <el-radio-group v-model="openTableForm.customerType">
+            <el-radio value="散客">散客</el-radio>
+            <el-radio value="会员">会员</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item
+          v-if="openTableForm.customerType === '会员'"
+          label="选择会员"
+          prop="memberId"
+        >
+          <el-select
+            v-model="openTableForm.memberId"
+            filterable
+            placeholder="搜索会员姓名或手机号"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="member in memberList"
+              :key="member.id"
+              :label="member.name + ' (' + member.phone + ') - ' + member.levelName"
+              :value="member.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          v-if="openTableForm.customerType === '会员'"
+          label="联系电话"
+        >
+          <el-input
+            v-model="openTableForm.memberPhone"
+            placeholder="请输入联系电话"
+          />
+        </el-form-item>
+        <el-form-item
+          v-if="openTableForm.customerType === '散客'"
+          label="联系电话"
+        >
+          <el-input
+            v-model="openTableForm.memberPhone"
+            placeholder="请输入联系电话（可选）"
+          />
         </el-form-item>
         <el-form-item label="备注">
           <el-input
@@ -237,10 +334,10 @@
     <el-dialog
       v-model="closeTableDialogVisible"
       title="结账"
-      width="500px"
+      width="550px"
       :close-on-click-modal="false"
     >
-      <el-form label-width="80px">
+      <el-form label-width="120px">
         <el-form-item label="桌台号">
           <el-input :value="currentTable?.name" disabled />
         </el-form-item>
@@ -250,11 +347,28 @@
         <el-form-item label="结束时间">
           <el-input :value="new Date().toLocaleString()" disabled />
         </el-form-item>
+        <el-form-item label="客户类型">
+          <el-tag :type="closeTableInfo.customerType === '会员' ? 'success' : 'info'">
+            {{ closeTableInfo.customerType || '散客' }}
+          </el-tag>
+        </el-form-item>
         <el-form-item label="消费时长">
           <el-input :value="closeTableInfo.hours + ' 小时'" disabled />
         </el-form-item>
-        <el-form-item label="消费金额">
-          <el-input :value="'¥' + closeTableInfo.amount" disabled />
+        <el-form-item label="散客单价">
+          <el-input :value="'¥' + closeTableInfo.originalPrice + '/小时'" disabled />
+        </el-form-item>
+        <el-form-item label="会员单价">
+          <el-input :value="'¥' + closeTableInfo.memberPrice + '/小时'" disabled />
+        </el-form-item>
+        <el-form-item label="应收金额">
+          <span class="amount-text">¥{{ closeTableInfo.originalAmount }}</span>
+        </el-form-item>
+        <el-form-item label="优惠金额" v-if="closeTableInfo.discountAmount > 0">
+          <span class="discount-text">-¥{{ closeTableInfo.discountAmount }}</span>
+        </el-form-item>
+        <el-form-item label="应付金额">
+          <span class="payable-text">¥{{ closeTableInfo.amount }}</span>
         </el-form-item>
         <el-form-item label="支付方式">
           <el-radio-group v-model="closeTableForm.payMethod">
@@ -274,6 +388,39 @@
     </el-dialog>
     
     <el-dialog
+      v-model="extendTableDialogVisible"
+      title="续钟"
+      width="400px"
+      :close-on-click-modal="false"
+    >
+      <el-form label-width="80px">
+        <el-form-item label="桌台号">
+          <el-input :value="currentTable?.name" disabled />
+        </el-form-item>
+        <el-form-item label="续钟时长">
+          <el-radio-group v-model="extendForm.hours">
+            <el-radio :value="1">1小时</el-radio>
+            <el-radio :value="2">2小时</el-radio>
+            <el-radio :value="3">3小时</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="预计费用">
+          <span class="amount-text">
+            ¥{{ (currentTable?.customerType === '会员' 
+              ? (currentTable?.memberPricePerHour || currentTable?.pricePerHour) 
+              : (currentTable?.pricePerHour || 0)) * extendForm.hours }}
+          </span>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="extendTableDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitExtendTable">
+          确认续钟
+        </el-button>
+      </template>
+    </el-dialog>
+    
+    <el-dialog
       v-model="changeTableDialogVisible"
       title="换台"
       width="500px"
@@ -283,7 +430,7 @@
         ref="changeTableFormRef"
         :model="changeTableForm"
         :rules="changeTableRules"
-        label-width="80px"
+        label-width="100px"
       >
         <el-form-item label="当前桌台">
           <el-input :value="currentTable?.name" disabled />
@@ -297,7 +444,7 @@
             <el-option
               v-for="table in freeTables"
               :key="table.id"
-              :label="table.name + ' (' + table.type + ')'"
+              :label="table.name + ' (' + table.type + ') - ¥' + table.pricePerHour + '/小时'"
               :value="table.id"
             />
           </el-select>
@@ -476,10 +623,20 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { getTableStatus, openTable, closeTable, changeTable } from '@/api/table'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
+import {
+  getTableStatus,
+  openTable,
+  closeTable,
+  changeTable,
+  extendTable,
+  confirmCleanTable,
+  cleanTable
+} from '@/api/table'
 import { getGoodsList, getGoodsCategoryList, createOrder } from '@/api/goods'
+import { getMemberList } from '@/api/member'
+import { useNotification } from '@/composables/useNotification'
 
 const tables = ref([])
 const statusCount = ref({})
@@ -488,6 +645,7 @@ const submitting = ref(false)
 
 const openTableDialogVisible = ref(false)
 const closeTableDialogVisible = ref(false)
+const extendTableDialogVisible = ref(false)
 const changeTableDialogVisible = ref(false)
 const orderDialogVisible = ref(false)
 
@@ -500,7 +658,9 @@ const filterForm = reactive({
 })
 
 const openTableForm = reactive({
-  memberNo: '',
+  customerType: '散客',
+  memberId: null,
+  memberPhone: '',
   remark: ''
 })
 
@@ -508,11 +668,16 @@ const closeTableForm = reactive({
   payMethod: '微信支付'
 })
 
+const extendForm = reactive({
+  hours: 1
+})
+
 const changeTableForm = reactive({
   toTableId: null
 })
 
 const openTableRules = {
+  customerType: [{ required: true, message: '请选择客户类型', trigger: 'change' }]
 }
 
 const changeTableRules = {
@@ -521,18 +686,26 @@ const changeTableRules = {
 
 const closeTableInfo = reactive({
   hours: 0,
-  amount: 0
+  amount: 0,
+  originalAmount: 0,
+  discountAmount: 0,
+  originalPrice: 0,
+  memberPrice: 0,
+  customerType: ''
 })
 
 const goodsList = ref([])
 const goodsCategories = ref([])
 const selectedCategoryId = ref(null)
 const cartItems = ref([])
+const memberList = ref([])
 
 const orderForm = reactive({
   memberDiscount: 1,
   remark: ''
 })
+
+const { reminderList, checkNotificationPermission, startCheckInterval, stopCheckInterval, removeReminder } = useNotification()
 
 const filteredTables = computed(() => {
   let result = tables.value
@@ -578,7 +751,8 @@ const getStatusClass = (status) => {
     '使用中': 'status-using',
     '预订': 'status-booked',
     '维护': 'status-maintain',
-    '清洁': 'status-cleaning'
+    '清洁': 'status-cleaning',
+    '待清洁': 'status-pending-clean'
   }
   return classMap[status] || ''
 }
@@ -589,7 +763,8 @@ const getStatusTagType = (status) => {
     '使用中': 'primary',
     '预订': 'warning',
     '维护': 'info',
-    '清洁': 'danger'
+    '清洁': 'danger',
+    '待清洁': 'danger'
   }
   return typeMap[status] || 'info'
 }
@@ -601,6 +776,15 @@ const refreshTables = async () => {
     statusCount.value = res.data.statusCount
   } catch (error) {
     console.error('获取桌台状态失败:', error)
+  }
+}
+
+const fetchMemberList = async () => {
+  try {
+    const res = await getMemberList({ page: 1, pageSize: 100 })
+    memberList.value = res.data.list
+  } catch (error) {
+    console.error('获取会员列表失败:', error)
   }
 }
 
@@ -616,28 +800,52 @@ const handleTableClick = (table) => {
   console.log('点击桌台:', table)
 }
 
+const handleDismissReminder = (reminder) => {
+  removeReminder(reminder.type, reminder.id)
+}
+
 const handleOpenTable = (table) => {
+  if (table.status === '待清洁') {
+    ElMessage.warning('该桌台待清洁，禁止开台，请先完成保洁')
+    return
+  }
+  
   currentTable.value = table
-  openTableForm.memberNo = ''
+  openTableForm.customerType = '散客'
+  openTableForm.memberId = null
+  openTableForm.memberPhone = ''
   openTableForm.remark = ''
   openTableDialogVisible.value = true
 }
 
 const submitOpenTable = async () => {
-  submitting.value = true
-  try {
-    await openTable({
-      tableId: currentTable.value.id,
-      memberId: null
-    })
-    ElMessage.success('开台成功')
-    openTableDialogVisible.value = false
-    refreshTables()
-  } catch (error) {
-    console.error('开台失败:', error)
-  } finally {
-    submitting.value = false
-  }
+  if (!openTableFormRef.value) return
+  
+  await openTableFormRef.value.validate(async (valid) => {
+    if (valid) {
+      submitting.value = true
+      try {
+        await openTable({
+          tableId: currentTable.value.id,
+          memberId: openTableForm.memberId,
+          customerType: openTableForm.customerType,
+          memberPhone: openTableForm.memberPhone
+        })
+        
+        const priceInfo = openTableForm.customerType === '会员' 
+          ? `会员价 ¥${currentTable.value.memberPricePerHour || currentTable.value.pricePerHour}/小时`
+          : `¥${currentTable.value.pricePerHour}/小时`
+        
+        ElMessage.success(`开台成功 - ${openTableForm.customerType} - ${priceInfo}`)
+        openTableDialogVisible.value = false
+        refreshTables()
+      } catch (error) {
+        console.error('开台失败:', error)
+      } finally {
+        submitting.value = false
+      }
+    }
+  })
 }
 
 const handleCloseTable = (table) => {
@@ -647,8 +855,19 @@ const handleCloseTable = (table) => {
   const endTime = new Date()
   const hours = Math.ceil((endTime - startTime) / (1000 * 60 * 60))
   
+  const isMember = table.customerType === '会员'
+  const originalPrice = table.pricePerHour || 38
+  const memberPrice = table.memberPricePerHour || originalPrice
+  const pricePerHour = isMember ? memberPrice : originalPrice
+  
   closeTableInfo.hours = hours
-  closeTableInfo.amount = hours * (table.pricePerHour || 38)
+  closeTableInfo.originalPrice = originalPrice
+  closeTableInfo.memberPrice = memberPrice
+  closeTableInfo.originalAmount = hours * originalPrice
+  closeTableInfo.discountAmount = isMember ? hours * (originalPrice - memberPrice) : 0
+  closeTableInfo.amount = hours * pricePerHour
+  closeTableInfo.customerType = table.customerType || '散客'
+  
   closeTableForm.payMethod = '微信支付'
   
   closeTableDialogVisible.value = true
@@ -657,16 +876,25 @@ const handleCloseTable = (table) => {
 const submitCloseTable = async () => {
   submitting.value = true
   try {
-    await ElMessageBox.confirm(`确认结账？本次消费金额：¥${closeTableInfo.amount}`, '确认', {
-      confirmButtonText: '确认',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
+    const discountInfo = closeTableInfo.discountAmount > 0 
+      ? `，优惠金额：¥${closeTableInfo.discountAmount}` 
+      : ''
+    
+    await ElMessageBox.confirm(
+      `确认结账？\n应收：¥${closeTableInfo.originalAmount}\n应付：¥${closeTableInfo.amount}${discountInfo}`, 
+      '确认', 
+      {
+        confirmButtonText: '确认',
+        cancelButtonText: '取消',
+        type: 'warning'
+      }
+    )
     
     await closeTable({
       tableId: currentTable.value.id
     })
-    ElMessage.success('结账成功')
+    
+    ElMessage.success('结账成功，桌台已转为待清洁状态')
     closeTableDialogVisible.value = false
     refreshTables()
   } catch (error) {
@@ -676,6 +904,85 @@ const submitCloseTable = async () => {
   } finally {
     submitting.value = false
   }
+}
+
+const handleExtendTable = (table) => {
+  currentTable.value = table
+  extendForm.hours = 1
+  extendTableDialogVisible.value = true
+}
+
+const submitExtendTable = async () => {
+  submitting.value = true
+  try {
+    await extendTable({
+      tableId: currentTable.value.id,
+      hours: extendForm.hours
+    })
+    
+    const pricePerHour = currentTable.value.customerType === '会员' 
+      ? (currentTable.value.memberPricePerHour || currentTable.value.pricePerHour) 
+      : (currentTable.value.pricePerHour || 0)
+    
+    ElMessage.success(`续钟成功 - ${extendForm.hours}小时，预计费用：¥${pricePerHour * extendForm.hours}`)
+    extendTableDialogVisible.value = false
+    
+    ElNotification({
+      title: '续钟提醒',
+      message: `桌台 ${currentTable.value.name} 已续钟 ${extendForm.hours} 小时`,
+      type: 'success',
+      duration: 5000
+    })
+  } catch (error) {
+    console.error('续钟失败:', error)
+  } finally {
+    submitting.value = false
+  }
+}
+
+const handleCleanTable = (table) => {
+  currentTable.value = table
+  ElMessageBox.confirm(
+    `确认桌台 ${table.name} 已清洁完成？`,
+    '保洁确认',
+    {
+      confirmButtonText: '确认',
+      cancelButtonText: '取消',
+      type: 'warning'
+    }
+  ).then(async () => {
+    try {
+      await confirmCleanTable(table.id)
+      ElMessage.success(`桌台 ${table.name} 保洁确认完成，已恢复空闲状态`)
+      refreshTables()
+    } catch (error) {
+      console.error('保洁确认失败:', error)
+    }
+  }).catch(() => {})
+}
+
+const handleStartClean = (table) => {
+  currentTable.value = table
+  ElMessageBox.confirm(
+    `开始清洁桌台 ${table.name}？`,
+    '开始清洁',
+    {
+      confirmButtonText: '确认',
+      cancelButtonText: '取消',
+      type: 'info'
+    }
+  ).then(async () => {
+    try {
+      await cleanTable({
+        tableId: table.id,
+        cleanerName: '保洁员'
+      })
+      ElMessage.success(`桌台 ${table.name} 已开始清洁`)
+      refreshTables()
+    } catch (error) {
+      console.error('开始清洁失败:', error)
+    }
+  }).catch(() => {})
 }
 
 const handleChangeTable = (table) => {
@@ -858,9 +1165,16 @@ const settleOrder = async () => {
 }
 
 onMounted(() => {
+  checkNotificationPermission()
+  startCheckInterval()
   refreshTables()
   fetchGoodsList()
   fetchGoodsCategories()
+  fetchMemberList()
+})
+
+onUnmounted(() => {
+  stopCheckInterval()
 })
 </script>
 
@@ -903,12 +1217,16 @@ onMounted(() => {
       background: linear-gradient(135deg, #e6a23c 0%, #ebb563 100%);
     }
     
-    &.maintain {
-      background: linear-gradient(135deg, #909399 0%, #a6a9ad 100%);
+    &.pending-clean {
+      background: linear-gradient(135deg, #f56c6c 0%, #f78989 100%);
     }
     
     &.cleaning {
-      background: linear-gradient(135deg, #f56c6c 0%, #f78989 100%);
+      background: linear-gradient(135deg, #409eff 0%, #66b1ff 100%);
+    }
+    
+    &.maintain {
+      background: linear-gradient(135deg, #909399 0%, #a6a9ad 100%);
     }
     
     &.total {
@@ -932,8 +1250,29 @@ onMounted(() => {
     }
   }
   
+  .reminder-item {
+    margin-right: 20px;
+    font-size: 13px;
+  }
+  
   .filter-bar {
     margin-bottom: 20px;
+  }
+  
+  .amount-text {
+    font-weight: bold;
+    color: #409eff;
+  }
+  
+  .discount-text {
+    font-weight: bold;
+    color: #67c23a;
+  }
+  
+  .payable-text {
+    font-size: 18px;
+    font-weight: bold;
+    color: #f56c6c;
   }
   
   .table-grid {
@@ -980,6 +1319,11 @@ onMounted(() => {
       }
       
       &.status-cleaning {
+        border-color: #409eff;
+        background: #ecf5ff;
+      }
+      
+      &.status-pending-clean {
         border-color: #f56c6c;
         background: #fef0f0;
       }
@@ -1012,6 +1356,19 @@ onMounted(() => {
         .el-icon {
           margin-right: 6px;
         }
+      }
+      
+      .price-member {
+        color: #67c23a;
+        font-weight: bold;
+      }
+      
+      .price-normal {
+        color: #409eff;
+      }
+      
+      .customer-type {
+        margin-top: 8px;
       }
     }
     
